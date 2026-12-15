@@ -1,0 +1,1296 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>暗唱・書き取り正誤判定トレーナー</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap" rel="stylesheet">
+  <!-- Font Awesome for Icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Inter"', '"Noto Sans JP"', 'sans-serif'],
+          },
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Diff表示用のカスタムスタイル（ルビ・上下配置の視認性向上） */
+    .diff-container {
+      line-height: 2.8;
+      word-break: break-all;
+      letter-spacing: 0.03em;
+    }
+
+    /* 間違えた文字（置換）のラッパー：上に正解、下に打ち消し線付き誤答 */
+    .diff-replace {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      vertical-align: bottom;
+      margin: 0 2px;
+      position: relative;
+      line-height: 1.15;
+    }
+
+    .diff-replace-correct {
+      color: #dc2626;
+      font-weight: 700;
+      font-size: 0.78em;
+      background-color: #fef2f2;
+      border: 1px solid #fecaca;
+      border-radius: 4px;
+      padding: 1px 4px;
+      margin-bottom: 2px;
+      white-space: pre;
+      box-shadow: 0 1px 2px rgba(220, 38, 38, 0.08);
+    }
+
+    .diff-replace-wrong {
+      color: #dc2626;
+      text-decoration: line-through;
+      text-decoration-thickness: 2px;
+      text-decoration-color: #dc2626;
+      background-color: #fee2e2;
+      border-radius: 3px;
+      padding: 0 2px;
+      white-space: pre;
+    }
+
+    /* 余分に入力した文字（削除対象）：上に×印または空表示、下に赤打ち消し線 */
+    .diff-extra {
+      display: inline-flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      vertical-align: bottom;
+      margin: 0 1px;
+      line-height: 1.15;
+    }
+
+    .diff-extra-label {
+      color: #dc2626;
+      font-size: 0.65em;
+      font-weight: 700;
+      opacity: 0.85;
+      margin-bottom: 2px;
+      user-select: none;
+    }
+
+    .diff-extra-wrong {
+      color: #dc2626;
+      text-decoration: line-through;
+      text-decoration-thickness: 2px;
+      text-decoration-color: #dc2626;
+      background-color: #fee2e2;
+      border-radius: 3px;
+      padding: 0 2px;
+      white-space: pre;
+    }
+
+    /* 抜けていた文字（欠落）：赤文字＋下線＆薄い赤背景で強調 */
+    .diff-missing {
+      display: inline-block;
+      color: #dc2626;
+      font-weight: 700;
+      background-color: #fef2f2;
+      border-bottom: 2.5px dashed #dc2626;
+      border-radius: 3px;
+      padding: 0 3px;
+      margin: 0 1px;
+      line-height: 1.3;
+      vertical-align: baseline;
+      white-space: pre;
+    }
+
+    /* 一致した文字 */
+    .diff-equal {
+      color: #1e293b;
+      white-space: pre-wrap;
+    }
+
+    /* スムーズなスクロールとカスタムスクロールバー */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #f1f5f9;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 4px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- トースト通知（alert()の代替） -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 pointer-events-none max-w-sm w-full px-4 sm:px-0"></div>
+
+  <!-- ヘッダー -->
+  <header class="bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center shadow-sm">
+          <i class="fa-solid fa-pen-nib text-lg"></i>
+        </div>
+        <div>
+          <h1 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">暗唱・書き取り正誤判定</h1>
+          <p class="text-xs text-slate-500 hidden sm:block">原文を見ずに記憶から正確に書き戻すトレーニング</p>
+        </div>
+      </div>
+
+      <!-- モード切替スイッチ & 設定トグル -->
+      <div class="flex items-center gap-2">
+        <div class="bg-slate-100 p-1 rounded-xl flex items-center border border-slate-200" role="group" aria-label="学習モード切替">
+          <button id="btn-mode-memorize" type="button" onclick="setGlobalMode('memorize')"
+            class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 text-slate-600 hover:text-slate-900">
+            <i class="fa-solid fa-eye"></i>
+            <span>原文を見て覚える</span>
+          </button>
+          <button id="btn-mode-test" type="button" onclick="setGlobalMode('test')"
+            class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 bg-indigo-600 text-white shadow-sm">
+            <i class="fa-solid fa-eye-slash"></i>
+            <span>隠してテスト</span>
+          </button>
+        </div>
+
+        <button id="btn-toggle-settings" type="button" onclick="toggleSettingsPanel()"
+          class="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 hover:text-indigo-600 transition-colors"
+          title="データソース・採点設定を開く">
+          <i class="fa-solid fa-sliders"></i>
+        </button>
+      </div>
+    </div>
+
+    <!-- 折りたたみ式 データソース・採点設定パネル -->
+    <div id="settings-panel" class="hidden border-t border-slate-200 bg-slate-50/95 backdrop-blur">
+      <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4 space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+          <!-- CSV URL入力 -->
+          <div class="lg:col-span-2 space-y-2">
+            <label for="csv-url-input" class="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+              <i class="fa-solid fa-table text-emerald-600 mr-1"></i> Googleスプレッドシート CSV URL
+            </label>
+            <div class="flex flex-col sm:flex-row gap-2">
+              <input id="csv-url-input" type="url"
+                value="https://docs.google.com/spreadsheets/d/e/2PACX-1vRk6bxc0GwqCKCdOKWlQOFBna5f6NABm04Ou48NQ3OL3oZlgw1j19Io7WMMC4WE310-Wf2VBP_tDYkP/pub?gid=0&single=true&output=csv"
+                placeholder="https://docs.google.com/spreadsheets/d/e/.../pub?output=csv"
+                class="flex-1 px-3 py-2 text-xs sm:text-sm bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500">
+              <button type="button" onclick="loadFromUrl()"
+                class="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-1.5 shrink-0">
+                <i class="fa-solid fa-rotate"></i>
+                <span>再読み込み</span>
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" onclick="toggleManualInputModal()"
+                class="text-xs text-indigo-600 hover:text-indigo-800 font-medium underline underline-offset-2">
+                <i class="fa-solid fa-paste mr-1"></i>テキスト・CSVを直接貼り付ける
+              </button>
+              <span class="text-slate-300">|</span>
+              <button type="button" onclick="loadSampleData()"
+                class="text-xs text-slate-600 hover:text-slate-900 font-medium underline underline-offset-2">
+                <i class="fa-solid fa-wand-magic-sparkles mr-1"></i>サンプル問題セットを読み込む
+              </button>
+            </div>
+          </div>
+
+          <!-- 列選択 & ヘッダー設定 -->
+          <div class="space-y-2 bg-white p-3 rounded-xl border border-slate-200">
+            <div class="text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
+              <i class="fa-solid fa-columns text-indigo-500 mr-1"></i> データ列・構造設定
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="col-target-select" class="block text-[11px] text-slate-500 mb-0.5">問題文（正解）の列</label>
+                <select id="col-target-select" onchange="rebuildQuestionsFromRaw()"
+                  class="w-full px-2 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="0">1列目 (A列)</option>
+                </select>
+              </div>
+              <div>
+                <label for="col-hint-select" class="block text-[11px] text-slate-500 mb-0.5">ヒント/タイトル列</label>
+                <select id="col-hint-select" onchange="rebuildQuestionsFromRaw()"
+                  class="w-full px-2 py-1.5 text-xs bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                  <option value="-1">なし（非表示）</option>
+                </select>
+              </div>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-700 pt-1 cursor-pointer select-none">
+              <input id="chk-has-header" type="checkbox" onchange="rebuildQuestionsFromRaw()"
+                class="rounded text-indigo-600 focus:ring-indigo-500">
+              <span>1行目をヘッダー（見出し）として除外する</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- 採点ルール設定 -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+          <div class="flex flex-wrap items-center gap-4">
+            <span class="text-xs font-bold text-slate-700"><i class="fa-solid fa-check-double text-indigo-500 mr-1"></i>採点オプション:</span>
+            <label class="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
+              <input id="opt-ignore-space" type="checkbox" checked onchange="regradeAllChecked()"
+                class="rounded text-indigo-600 focus:ring-indigo-500">
+              <span>空白（全角/半角スペース）を無視</span>
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
+              <input id="opt-ignore-punct" type="checkbox" onchange="regradeAllChecked()"
+                class="rounded text-indigo-600 focus:ring-indigo-500">
+              <span>句読点・記号（、。,.!?）を無視</span>
+            </label>
+            <label class="flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none">
+              <input id="opt-ignore-case" type="checkbox" onchange="regradeAllChecked()"
+                class="rounded text-indigo-600 focus:ring-indigo-500">
+              <span>英字の大文字・小文字を区別しない</span>
+            </label>
+          </div>
+          <button type="button" onclick="toggleSettingsPanel()" class="text-xs text-slate-500 hover:text-slate-800 font-medium">
+            閉じる <i class="fa-solid fa-chevron-up ml-1"></i>
+          </button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+
+    <!-- サマリー＆コントロールバー -->
+    <section class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm">
+      <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <!-- 進捗・スコア統計 -->
+        <div class="grid grid-cols-3 gap-3 sm:gap-6">
+          <div class="bg-slate-50 px-3.5 py-2.5 rounded-xl border border-slate-100">
+            <div class="text-[11px] font-semibold text-slate-500">問題数 / 採点済</div>
+            <div class="text-lg sm:text-xl font-bold text-slate-900 mt-0.5">
+              <span id="stat-checked">0</span><span class="text-sm font-normal text-slate-400"> / <span id="stat-total">0</span>文</span>
+            </div>
+          </div>
+          <div class="bg-emerald-50/70 px-3.5 py-2.5 rounded-xl border border-emerald-100">
+            <div class="text-[11px] font-semibold text-emerald-700">完全一致（正解）</div>
+            <div class="text-lg sm:text-xl font-bold text-emerald-700 mt-0.5">
+              <span id="stat-perfect">0</span><span class="text-sm font-normal text-emerald-600"> 文</span>
+            </div>
+          </div>
+          <div class="bg-indigo-50/70 px-3.5 py-2.5 rounded-xl border border-indigo-100">
+            <div class="text-[11px] font-semibold text-indigo-700">平均一致率</div>
+            <div class="text-lg sm:text-xl font-bold text-indigo-700 mt-0.5">
+              <span id="stat-accuracy">-</span><span class="text-sm font-normal text-indigo-500">%</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- 一括アクションボタン群 -->
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" onclick="gradeAll()"
+            class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-xs sm:text-sm font-bold rounded-xl shadow-sm transition-all flex items-center gap-2">
+            <i class="fa-solid fa-spell-check"></i>
+            <span>全問一括判定</span>
+          </button>
+          <button type="button" onclick="retryMistakes()"
+            class="px-3.5 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs sm:text-sm font-semibold rounded-xl transition-colors flex items-center gap-1.5"
+            title="間違えた問題・未回答の問題だけをやり直します">
+            <i class="fa-solid fa-rotate-left"></i>
+            <span>間違いのみ再挑戦</span>
+          </button>
+          <button type="button" onclick="resetAllAnswers()"
+            class="px-3 py-2.5 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 text-xs sm:text-sm font-medium rounded-xl transition-colors flex items-center gap-1.5"
+            title="すべての入力と判定結果をクリアします">
+            <i class="fa-solid fa-eraser"></i>
+            <span class="hidden sm:inline">リセット</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 表示フィルター＆凡例 -->
+      <div class="mt-4 pt-3.5 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <!-- フィルタータブ -->
+        <div class="flex items-center gap-1.5 text-xs">
+          <span class="text-slate-400 mr-1"><i class="fa-solid fa-filter"></i> 表示:</span>
+          <button type="button" onclick="setFilter('all')" id="filter-all"
+            class="px-2.5 py-1 rounded-lg font-semibold bg-slate-800 text-white transition-colors">すべて</button>
+          <button type="button" onclick="setFilter('mistakes')" id="filter-mistakes"
+            class="px-2.5 py-1 rounded-lg font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors">要復習のみ</button>
+          <button type="button" onclick="setFilter('unchecked')" id="filter-unchecked"
+            class="px-2.5 py-1 rounded-lg font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors">未判定のみ</button>
+        </div>
+
+        <!-- 添削凡例（レジェンド） -->
+        <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200/70">
+          <span class="font-semibold text-slate-500">判定の見方:</span>
+          <span class="inline-flex items-center gap-1">
+            <span class="inline-flex flex-col items-center leading-none">
+              <span class="text-[10px] font-bold text-red-600 bg-red-50 border border-red-200 px-1 rounded">正</span>
+              <span class="text-red-600 line-through text-[11px]">誤</span>
+            </span>
+            <span>間違い（上に正解）</span>
+          </span>
+          <span class="inline-flex items-center gap-1">
+            <span class="text-red-600 font-bold bg-red-50 border-b-2 border-dashed border-red-600 px-1 rounded text-[11px]">抜け</span>
+            <span>入力漏れ</span>
+          </span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ローディング・エラー表示エリア -->
+    <div id="status-banner" class="hidden rounded-2xl p-4 border"></div>
+
+    <!-- 問題カード一覧（1行＝1文） -->
+    <section id="questions-list" class="space-y-4">
+      <!-- JavaScriptで動的にカードを生成 -->
+    </section>
+
+  </main>
+
+  <!-- 手動テキスト/CSV貼り付けモーダル -->
+  <div id="manual-modal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-xl w-full p-5 sm:p-6 shadow-xl border border-slate-200 space-y-4">
+      <div class="flex items-center justify-between">
+        <h2 class="text-base sm:text-lg font-bold text-slate-900 flex items-center gap-2">
+          <i class="fa-solid fa-file-lines text-indigo-600"></i>
+          <span>問題文を直接入力 / CSV貼り付け</span>
+        </h2>
+        <button type="button" onclick="toggleManualInputModal()" class="text-slate-400 hover:text-slate-700 p-1">
+          <i class="fa-solid fa-xmark text-lg"></i>
+        </button>
+      </div>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        1行につき1文として改行区切りでテキストを入力するか、スプレッドシートからコピーしたCSV/TSVデータを貼り付けてください。
+      </p>
+      <textarea id="manual-text-area" rows="8"
+        placeholder="例：&#10;吾輩は猫である。名前はまだ無い。&#10;国境の長いトンネルを抜けると雪国であった。&#10;Practice makes perfect."
+        class="w-full p-3 text-sm border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 font-sans"></textarea>
+      <div class="flex items-center justify-end gap-2">
+        <button type="button" onclick="toggleManualInputModal()"
+          class="px-4 py-2 text-xs sm:text-sm font-medium text-slate-600 hover:bg-slate-100 rounded-xl transition-colors">
+          キャンセル
+        </button>
+        <button type="button" onclick="applyManualText()"
+          class="px-4 py-2 text-xs sm:text-sm font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl shadow-sm transition-colors">
+          この内容で開始する
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- フッター -->
+  <footer class="bg-white border-t border-slate-200 py-4 mt-8">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-400">
+      <div>暗唱・書き取り正誤判定アプリ — 1文ごとの精密Diffチェック</div>
+      <div>ショートカット: <kbd class="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded text-slate-600">Ctrl</kbd> + <kbd class="px-1.5 py-0.5 bg-slate-100 border border-slate-300 rounded text-slate-600">Enter</kbd> でその文を即時判定</div>
+    </div>
+  </footer>
+
+  <script>
+    /**
+     * アプリケーション状態管理
+     */
+    const DEFAULT_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRk6bxc0GwqCKCdOKWlQOFBna5f6NABm04Ou48NQ3OL3oZlgw1j19Io7WMMC4WE310-Wf2VBP_tDYkP/pub?gid=0&single=true&output=csv";
+
+    const state = {
+      rawRows: [],         // パースされたCSVの2次元配列
+      questions: [],       // { id, rowIndex, target, hint, userInput, isRevealed, result }
+      globalMode: 'test',  // 'memorize' (原文表示) | 'test' (原文非表示)
+      filter: 'all',       // 'all' | 'mistakes' | 'unchecked'
+      isLoading: false,
+      activeId: null       // 現在フォーカス中の問題ID
+    };
+
+    /**
+     * 初期化処理
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      loadFromUrl();
+    });
+
+    /**
+     * トースト通知表示（alert()の代替）
+     */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-emerald-600 text-white border-emerald-700',
+        error: 'bg-red-600 text-white border-red-700',
+        warning: 'bg-amber-500 text-white border-amber-600',
+        info: 'bg-slate-800 text-white border-slate-900'
+      };
+      const icons = {
+        success: 'fa-circle-check',
+        error: 'fa-circle-exclamation',
+        warning: 'fa-triangle-exclamation',
+        info: 'fa-circle-info'
+      };
+
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-3 rounded-xl shadow-lg border text-xs sm:text-sm font-medium transition-all duration-300 transform translate-y-0 opacity-100 ${styles[type] || styles.info}`;
+      toast.innerHTML = `<i class="fa-solid ${icons[type] || icons.info}"></i><span>${escapeHtml(message)}</span>`;
+
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-2');
+        setTimeout(() => toast.remove(), 300);
+      }, 3500);
+    }
+
+    /**
+     * HTMLエスケープユーティリティ
+     */
+    function escapeHtml(str) {
+      if (str === null || str === undefined) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+    }
+
+    /**
+     * 堅牢なRFC4180準拠CSVパーサー（セル内改行・ダブルクォート対応）
+     */
+    function parseCSV(text) {
+      // BOM除去
+      const cleanText = text.replace(/^\uFEFF/, '');
+      const rows = [];
+      let currentRow = [];
+      let currentVal = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < cleanText.length; i++) {
+        const char = cleanText[i];
+        const nextChar = cleanText[i + 1];
+
+        if (inQuotes) {
+          if (char === '"' && nextChar === '"') {
+            currentVal += '"';
+            i++;
+          } else if (char === '"') {
+            inQuotes = false;
+          } else {
+            currentVal += char;
+          }
+        } else {
+          if (char === '"') {
+            inQuotes = true;
+          } else if (char === ',') {
+            currentRow.push(currentVal);
+            currentVal = '';
+          } else if (char === '\r' && nextChar === '\n') {
+            currentRow.push(currentVal);
+            rows.push(currentRow);
+            currentRow = [];
+            currentVal = '';
+            i++;
+          } else if (char === '\n' || char === '\r') {
+            currentRow.push(currentVal);
+            rows.push(currentRow);
+            currentRow = [];
+            currentVal = '';
+          } else {
+            currentVal += char;
+          }
+        }
+      }
+
+      if (currentVal !== '' || currentRow.length > 0) {
+        currentRow.push(currentVal);
+        rows.push(currentRow);
+      }
+
+      // 完全に空の行を除外
+      return rows.filter(row => row.some(cell => cell.trim() !== ''));
+    }
+
+    /**
+     * GoogleスプレッドシートCSV URLからデータを取得
+     */
+    async function loadFromUrl() {
+      const urlInput = document.getElementById('csv-url-input');
+      const url = urlInput.value.trim() || DEFAULT_CSV_URL;
+      const banner = document.getElementById('status-banner');
+
+      state.isLoading = true;
+      banner.className = 'rounded-2xl p-4 border bg-indigo-50 border-indigo-200 text-indigo-800 flex items-center gap-3 text-sm';
+      banner.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-indigo-600 text-lg"></i><span>スプレッドシートからデータを読み込んでいます...</span>`;
+      banner.classList.remove('hidden');
+
+      try {
+        // キャッシュ回避のためタイムスタンプを付与（公開CSVの場合）
+        const fetchUrl = url.includes('?') ? `${url}&_t=${Date.now()}` : `${url}?_t=${Date.now()}`;
+        const response = await fetch(fetchUrl);
+
+        if (!response.ok) {
+          throw new Error(`HTTPエラー (${response.status}): シートが「ウェブに公開」されているか確認してください。`);
+        }
+
+        const csvText = await response.text();
+        // HTMLエラーページが返ってきていないかチェック
+        if (csvText.trim().startsWith('<!DOCTYPE html') || csvText.trim().startsWith('<html')) {
+          throw new Error('CSVではなくHTMLが返されました。スプレッドシートの公開設定（CSV形式）を確認してください。');
+        }
+
+        const parsed = parseCSV(csvText);
+        if (parsed.length === 0) {
+          throw new Error('シート内に有効な文章データが見つかりませんでした。');
+        }
+
+        state.rawRows = parsed;
+        setupColumnSelectors(parsed);
+        rebuildQuestionsFromRaw();
+
+        banner.classList.add('hidden');
+        showToast(`${state.questions.length}文のデータを読み込みました`, 'success');
+      } catch (err) {
+        console.error('Fetch error:', err);
+        banner.className = 'rounded-2xl p-4 border bg-red-50 border-red-200 text-red-800 space-y-2 text-xs sm:text-sm';
+        banner.innerHTML = `
+          <div class="font-bold flex items-center gap-2 text-red-700">
+            <i class="fa-solid fa-triangle-exclamation"></i>
+            <span>スプレッドシートの読み込みに失敗しました</span>
+          </div>
+          <p class="text-red-700/90">${escapeHtml(err.message)}</p>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button type="button" onclick="loadSampleData()" class="px-3 py-1.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-semibold">
+              サンプル問題で試す
+            </button>
+            <button type="button" onclick="toggleManualInputModal()" class="px-3 py-1.5 bg-white hover:bg-red-100 text-red-700 border border-red-300 rounded-lg text-xs font-semibold">
+              文章を直接貼り付ける
+            </button>
+          </div>
+        `;
+        banner.classList.remove('hidden');
+      } finally {
+        state.isLoading = false;
+      }
+    }
+
+    /**
+     * 列選択ドロップダウンの構築と自動判定
+     */
+    function setupColumnSelectors(rows) {
+      const maxCols = Math.max(...rows.map(r => r.length));
+      const targetSelect = document.getElementById('col-target-select');
+      const hintSelect = document.getElementById('col-hint-select');
+      const headerChk = document.getElementById('chk-has-header');
+
+      const firstRow = rows[0] || [];
+      // 1行目がヘッダーらしいか簡易判定（"文", "問題", "text", "sentence", "question", "日本語" などのキーワード）
+      const headerKeywords = /^(文|文章|問題|問題文|正解|テキスト|内容|sentence|text|question|japanese|english|title|タイトル|ヒント|no|id|#)$/i;
+      const looksLikeHeader = rows.length > 1 && firstRow.some(cell => headerKeywords.test(cell.trim()));
+      headerChk.checked = looksLikeHeader;
+
+      targetSelect.innerHTML = '';
+      hintSelect.innerHTML = '<option value="-1">なし（非表示）</option>';
+
+      for (let c = 0; c < maxCols; c++) {
+        const colLetter = String.fromCharCode(65 + c);
+        const sampleLabel = firstRow[c] ? ` (${firstRow[c].trim().slice(0, 14)}${firstRow[c].trim().length > 14 ? '...' : ''})` : '';
+
+        const optTarget = document.createElement('option');
+        optTarget.value = c;
+        optTarget.textContent = `${c + 1}列目 [${colLetter}]${sampleLabel}`;
+        targetSelect.appendChild(optTarget);
+
+        const optHint = document.createElement('option');
+        optHint.value = c;
+        optHint.textContent = `${c + 1}列目 [${colLetter}]${sampleLabel}`;
+        hintSelect.appendChild(optHint);
+      }
+
+      // 複数列ある場合：文字数が長い方の列を問題文、短い方の列をヒントに自動推測
+      if (maxCols >= 2 && rows.length >= 2) {
+        const startIdx = looksLikeHeader ? 1 : 0;
+        const avgLens = [];
+        for (let c = 0; c < maxCols; c++) {
+          let sum = 0, count = 0;
+          for (let r = startIdx; r < Math.min(rows.length, startIdx + 10); r++) {
+            if (rows[r][c]) {
+              sum += rows[r][c].trim().length;
+              count++;
+            }
+          }
+          avgLens.push(count > 0 ? sum / count : 0);
+        }
+        // 最大平均文字数の列を問題文に
+        let bestTargetCol = 0;
+        avgLens.forEach((len, idx) => {
+          if (len > avgLens[bestTargetCol]) bestTargetCol = idx;
+        });
+        targetSelect.value = bestTargetCol;
+
+        // 別の列があればヒントに設定（ただし番号だけの列は除外してもよいが汎用的に設定）
+        const otherCol = bestTargetCol === 0 ? 1 : 0;
+        if (avgLens[otherCol] > 0) {
+          hintSelect.value = otherCol;
+        }
+      } else {
+        targetSelect.value = 0;
+        hintSelect.value = -1;
+      }
+    }
+
+    /**
+     * rawRowsと列設定から問題リストを構築
+     */
+    function rebuildQuestionsFromRaw() {
+      const targetCol = parseInt(document.getElementById('col-target-select').value, 10) || 0;
+      const hintCol = parseInt(document.getElementById('col-hint-select').value, 10);
+      const hasHeader = document.getElementById('chk-has-header').checked;
+
+      const startIndex = hasHeader ? 1 : 0;
+      const newQuestions = [];
+
+      for (let i = startIndex; i < state.rawRows.length; i++) {
+        const row = state.rawRows[i];
+        const targetText = (row[targetCol] || '').trim();
+        if (!targetText) continue;
+
+        const hintText = (hintCol >= 0 && hintCol !== targetCol && row[hintCol]) ? row[hintCol].trim() : '';
+
+        newQuestions.push({
+          id: `q-${i}`,
+          number: newQuestions.length + 1,
+          target: targetText,
+          hint: hintText,
+          userInput: '',
+          isRevealed: state.globalMode === 'memorize',
+          result: null
+        });
+      }
+
+      state.questions = newQuestions;
+      renderAll();
+    }
+
+    /**
+     * サンプルデータの読み込み（フォールバック・テスト用）
+     */
+    function loadSampleData() {
+      const sampleRows = [
+        ['タイトル・ヒント', '暗唱する文章'],
+        ['夏目漱石『吾輩は猫である』', '吾輩は猫である。名前はまだ無い。'],
+        ['川端康成『雪国』', '国境の長いトンネルを抜けると雪国であった。'],
+        ['太宰治『走れメロス』', 'メロスは激怒した。必ず、かの邪智暴虐の王を除かなければならぬと決意した。'],
+        ['英語のことわざ 1', 'Practice makes perfect.'],
+        ['英語のことわざ 2', 'Where there is a will, there is a way.']
+      ];
+      state.rawRows = sampleRows;
+      setupColumnSelectors(sampleRows);
+      rebuildQuestionsFromRaw();
+      document.getElementById('status-banner').classList.add('hidden');
+      showToast('サンプル問題セット（5文）を読み込みました', 'info');
+    }
+
+    /**
+     * 手動貼り付けモーダルの適用
+     */
+    function applyManualText() {
+      const text = document.getElementById('manual-text-area').value;
+      if (!text.trim()) {
+        showToast('テキストを入力してください', 'warning');
+        return;
+      }
+      const parsed = parseCSV(text);
+      if (parsed.length === 0) {
+        showToast('有効な行が見つかりませんでした', 'warning');
+        return;
+      }
+      state.rawRows = parsed;
+      setupColumnSelectors(parsed);
+      rebuildQuestionsFromRaw();
+      toggleManualInputModal();
+      document.getElementById('status-banner').classList.add('hidden');
+      showToast(`${state.questions.length}文のテキストを読み込みました`, 'success');
+    }
+
+    /**
+     * 採点オプションに応じた文字列正規化（文字単位マッピング付き）
+     * 元の文字インデックスを保持することで、表示時は元の文字のまま描画できるようにする
+     */
+    function normalizeWithMap(str) {
+      const ignoreSpace = document.getElementById('opt-ignore-space').checked;
+      const ignorePunct = document.getElementById('opt-ignore-punct').checked;
+      const ignoreCase = document.getElementById('opt-ignore-case').checked;
+
+      // サロゲートペア・絵文字対応で1文字ずつ配列化
+      const chars = Array.from(str);
+      const tokens = [];
+
+      const spaceRegex = /^[\s\u3000]$/;
+      const punctRegex = /^[、。，．,\.！？!\?・：:；;「」『』（）\(\)\[\]【】"'\-ー〜～]$/;
+
+      for (let i = 0; i < chars.length; i++) {
+        const ch = chars[i];
+        if (ignoreSpace && spaceRegex.test(ch)) continue;
+        if (ignorePunct && punctRegex.test(ch)) continue;
+
+        const normChar = ignoreCase ? ch.toLowerCase() : ch;
+        tokens.push({
+          norm: normChar,
+          orig: ch
+        });
+      }
+      return tokens;
+    }
+
+    /**
+     * LCS（最長共通部分列）ベースの精密Diffアルゴリズム
+     * targetStr（正解）と inputStr（ユーザー入力）を比較し、
+     * 一致(equal)、置換(replace)、抜け漏れ(missing)、余分な入力(extra)を判定する
+     */
+    function computeSentenceDiff(targetStr, inputStr) {
+      const targetTokens = normalizeWithMap(targetStr);
+      const inputTokens = normalizeWithMap(inputStr);
+
+      const n = targetTokens.length;
+      const m = inputTokens.length;
+
+      // DPテーブル構築
+      const dp = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
+      for (let i = 1; i <= n; i++) {
+        for (let j = 1; j <= m; j++) {
+          if (targetTokens[i - 1].norm === inputTokens[j - 1].norm) {
+            dp[i][j] = dp[i - 1][j - 1] + 1;
+          } else {
+            dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+          }
+        }
+      }
+
+      // バックトラックして生の操作列（equal / delete(missing) / insert(extra)）を取得
+      const rawOps = [];
+      let i = n, j = m;
+      while (i > 0 || j > 0) {
+        if (i > 0 && j > 0 && targetTokens[i - 1].norm === inputTokens[j - 1].norm) {
+          rawOps.push({ type: 'equal', target: targetTokens[i - 1].orig, input: inputTokens[j - 1].orig });
+          i--;
+          j--;
+        } else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+          // ユーザー入力に余分な文字がある
+          rawOps.push({ type: 'extra', input: inputTokens[j - 1].orig });
+          j--;
+        } else {
+          // 正解の文字が抜けている
+          rawOps.push({ type: 'missing', target: targetTokens[i - 1].orig });
+          i--;
+        }
+      }
+      rawOps.reverse();
+
+      // 連続する 'missing' と 'extra' の塊をペアリングして 'replace'（間違えた文字の上に正解を表示）に統合
+      const mergedOps = [];
+      let idx = 0;
+      while (idx < rawOps.length) {
+        if (rawOps[idx].type === 'equal') {
+          mergedOps.push(rawOps[idx]);
+          idx++;
+        } else {
+          const missings = [];
+          const extras = [];
+          while (idx < rawOps.length && rawOps[idx].type !== 'equal') {
+            if (rawOps[idx].type === 'missing') missings.push(rawOps[idx].target);
+            if (rawOps[idx].type === 'extra') extras.push(rawOps[idx].input);
+            idx++;
+          }
+
+          const pairCount = Math.min(missings.length, extras.length);
+          // 1対1で対応する部分は「間違い（上に正解表示・下に誤答打ち消し線）」にする
+          for (let k = 0; k < pairCount; k++) {
+            mergedOps.push({
+              type: 'replace',
+              target: missings[k],
+              input: extras[k]
+            });
+          }
+          // 残った正解文字は「抜けていたところ（赤で強調表示）」
+          for (let k = pairCount; k < missings.length; k++) {
+            mergedOps.push({
+              type: 'missing',
+              target: missings[k]
+            });
+          }
+          // 残った余分な入力文字は「余分に入力した間違い（赤打ち消し線）」
+          for (let k = pairCount; k < extras.length; k++) {
+            mergedOps.push({
+              type: 'extra',
+              input: extras[k]
+            });
+          }
+        }
+      }
+
+      // スコア（一致率 %）計算
+      const matchedCount = dp[n][m];
+      const maxLen = Math.max(n, m);
+      const accuracy = maxLen === 0 ? 100 : Math.round((matchedCount / maxLen) * 100);
+      const isPerfect = (matchedCount === n && n === m);
+
+      return {
+        ops: mergedOps,
+        accuracy,
+        isPerfect,
+        matchedCount,
+        targetLen: n,
+        inputLen: m
+      };
+    }
+
+    /**
+     * Diff操作列からHTMLを生成
+     * - 一致: そのまま表示
+     * - 間違い(replace): 誤った文字に赤打ち消し線、その真上に赤字で正解文字を表示
+     * - 抜け(missing): 抜けていた正解文字を赤で強調表示
+     * - 余分(extra): 余分な文字に赤打ち消し線
+     */
+    function renderDiffHtml(diffResult) {
+      if (!diffResult || !diffResult.ops) return '';
+
+      // 連続する同じタイプのトークンを見やすくグループ化してHTML化
+      let html = '';
+      const ops = diffResult.ops;
+      let i = 0;
+
+      while (i < ops.length) {
+        const op = ops[i];
+
+        if (op.type === 'equal') {
+          let text = '';
+          while (i < ops.length && ops[i].type === 'equal') {
+            text += ops[i].input;
+            i++;
+          }
+          html += `<span class="diff-equal">${escapeHtml(text)}</span>`;
+        } else if (op.type === 'replace') {
+          // 連続する置換をまとめて1つの上下ブロックにすると単語単位で見やすい
+          let correctText = '';
+          let wrongText = '';
+          while (i < ops.length && ops[i].type === 'replace') {
+            correctText += ops[i].target;
+            wrongText += ops[i].input;
+            i++;
+          }
+          html += `<span class="diff-replace" title="間違い: 「${escapeHtml(wrongText)}」→ 正解: 「${escapeHtml(correctText)}」">` +
+                    `<span class="diff-replace-correct">${escapeHtml(correctText)}</span>` +
+                    `<span class="diff-replace-wrong">${escapeHtml(wrongText)}</span>` +
+                  `</span>`;
+        } else if (op.type === 'missing') {
+          let missingText = '';
+          while (i < ops.length && ops[i].type === 'missing') {
+            missingText += ops[i].target;
+            i++;
+          }
+          html += `<span class="diff-missing" title="抜けていた文字: 「${escapeHtml(missingText)}」">${escapeHtml(missingText)}</span>`;
+        } else if (op.type === 'extra') {
+          let extraText = '';
+          while (i < ops.length && ops[i].type === 'extra') {
+            extraText += ops[i].input;
+            i++;
+          }
+          html += `<span class="diff-extra" title="余分な入力: 「${escapeHtml(extraText)}」">` +
+                    `<span class="diff-extra-label">不要</span>` +
+                    `<span class="diff-extra-wrong">${escapeHtml(extraText)}</span>` +
+                  `</span>`;
+        } else {
+          i++;
+        }
+      }
+
+      return html;
+    }
+
+    /**
+     * 1文を判定する
+     */
+    function gradeSingle(id) {
+      const q = state.questions.find(item => item.id === id);
+      if (!q) return;
+
+      q.result = computeSentenceDiff(q.target, q.userInput);
+      // 判定後は復習しやすいよう原文参照ボタンも使える状態にしつつ、Diff結果を表示
+      renderQuestionCard(id);
+      updateStats();
+    }
+
+    /**
+     * 全文を一括判定する
+     */
+    function gradeAll() {
+      if (state.questions.length === 0) return;
+
+      state.questions.forEach(q => {
+        q.result = computeSentenceDiff(q.target, q.userInput);
+      });
+
+      renderAll();
+      showToast('全問の正誤判定が完了しました！', 'success');
+    }
+
+    /**
+     * 採点オプション変更時に、すでに判定済みの問題を再採点する
+     */
+    function regradeAllChecked() {
+      let updated = false;
+      state.questions.forEach(q => {
+        if (q.result !== null) {
+          q.result = computeSentenceDiff(q.target, q.userInput);
+          updated = true;
+        }
+      });
+      if (updated) {
+        renderAll();
+      }
+    }
+
+    /**
+     * 間違えた問題・未回答の問題だけをやり直す
+     */
+    function retryMistakes() {
+      const targetQuestions = state.questions.filter(q => !q.result || !q.result.isPerfect);
+      if (targetQuestions.length === 0) {
+        showToast('すべての問題が完全一致（正解）です！', 'success');
+        return;
+      }
+
+      targetQuestions.forEach(q => {
+        q.userInput = '';
+        q.result = null;
+        q.isRevealed = false;
+      });
+
+      setGlobalMode('test', false);
+      setFilter('all');
+      renderAll();
+      showToast(`${targetQuestions.length}文をリセットしました。原文を見ずに再挑戦しましょう！`, 'info');
+    }
+
+    /**
+     * すべての回答と判定結果をリセット
+     */
+    function resetAllAnswers() {
+      state.questions.forEach(q => {
+        q.userInput = '';
+        q.result = null;
+        q.isRevealed = (state.globalMode === 'memorize');
+      });
+      renderAll();
+      showToast('すべての入力と判定結果をリセットしました', 'info');
+    }
+
+    /**
+     * 全体の学習モード切替（原文を見て覚える / 隠してテスト）
+     */
+    function setGlobalMode(mode, shouldRender = true) {
+      state.globalMode = mode;
+      const btnMem = document.getElementById('btn-mode-memorize');
+      const btnTest = document.getElementById('btn-mode-test');
+
+      if (mode === 'memorize') {
+        btnMem.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 bg-indigo-600 text-white shadow-sm';
+        btnTest.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+        state.questions.forEach(q => q.isRevealed = true);
+      } else {
+        btnTest.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 bg-indigo-600 text-white shadow-sm';
+        btnMem.className = 'px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center gap-1.5 text-slate-600 hover:text-slate-900';
+        state.questions.forEach(q => q.isRevealed = false);
+      }
+
+      if (shouldRender) {
+        renderAll();
+      }
+    }
+
+    /**
+     * 個別カードの原文表示/非表示トグル
+     */
+    function toggleRevealSingle(id) {
+      const q = state.questions.find(item => item.id === id);
+      if (!q) return;
+      q.isRevealed = !q.isRevealed;
+      renderQuestionCard(id);
+    }
+
+    /**
+     * 入力値の更新ハンドラ
+     */
+    function handleInputChange(id, value) {
+      const q = state.questions.find(item => item.id === id);
+      if (!q) return;
+      q.userInput = value;
+    }
+
+    /**
+     * キーボードショートカット（Ctrl+Enter / Cmd+Enter でその文を即時判定）
+     */
+    function handleInputKeydown(event, id) {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        gradeSingle(id);
+      }
+    }
+
+    /**
+     * 音声読み上げ（Web Speech API）
+     */
+    function speakSentence(id) {
+      const q = state.questions.find(item => item.id === id);
+      if (!q) return;
+
+      if (!('speechSynthesis' in window)) {
+        showToast('お使いのブラウザは音声読み上げに対応していません', 'warning');
+        return;
+      }
+
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(q.target);
+      // 日本語文字が含まれていれば ja-JP、それ以外は en-US を自動設定
+      const hasJapanese = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]/.test(q.target);
+      utterance.lang = hasJapanese ? 'ja-JP' : 'en-US';
+      utterance.rate = 0.95;
+      window.speechSynthesis.speak(utterance);
+    }
+
+    /**
+     * フィルター切替
+     */
+    function setFilter(filterType) {
+      state.filter = filterType;
+      ['all', 'mistakes', 'unchecked'].forEach(type => {
+        const btn = document.getElementById(`filter-${type}`);
+        if (type === filterType) {
+          btn.className = 'px-2.5 py-1 rounded-lg font-semibold bg-slate-800 text-white transition-colors';
+        } else {
+          btn.className = 'px-2.5 py-1 rounded-lg font-medium bg-slate-100 text-slate-600 hover:bg-slate-200 transition-colors';
+        }
+      });
+      renderAll();
+    }
+
+    /**
+     * 統計サマリーの更新
+     */
+    function updateStats() {
+      const total = state.questions.length;
+      const checkedList = state.questions.filter(q => q.result !== null);
+      const checkedCount = checkedList.length;
+      const perfectCount = checkedList.filter(q => q.result.isPerfect).length;
+
+      document.getElementById('stat-total').textContent = total;
+      document.getElementById('stat-checked').textContent = checkedCount;
+      document.getElementById('stat-perfect').textContent = perfectCount;
+
+      if (checkedCount > 0) {
+        const sumAcc = checkedList.reduce((acc, q) => acc + q.result.accuracy, 0);
+        document.getElementById('stat-accuracy').textContent = Math.round(sumAcc / checkedCount);
+      } else {
+        document.getElementById('stat-accuracy').textContent = '-';
+      }
+    }
+
+    /**
+     * 問題カード1枚分のHTML生成
+     */
+    function buildQuestionCardHtml(q) {
+      const hasResult = q.result !== null;
+      const isPerfect = hasResult && q.result.isPerfect;
+
+      // カード枠線の状態別スタイル
+      let borderClass = 'border-slate-200';
+      if (hasResult) {
+        borderClass = isPerfect ? 'border-emerald-300 ring-1 ring-emerald-100' : 'border-red-300 ring-1 ring-red-100';
+      }
+
+      // ステータスバッジ
+      let statusBadge = '';
+      if (hasResult) {
+        if (isPerfect) {
+          statusBadge = `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+              <i class="fa-solid fa-circle-check text-emerald-600"></i>
+              <span>完全一致 (100%)</span>
+            </span>`;
+        } else {
+          statusBadge = `
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-red-100 text-red-800">
+              <i class="fa-solid fa-circle-xmark text-red-600"></i>
+              <span>要復習 (一致率 ${q.result.accuracy}%)</span>
+            </span>`;
+        }
+      } else {
+        statusBadge = `
+          <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-500">
+            未判定
+          </span>`;
+      }
+
+      // 原文表示エリア（暗記モードまたは個別表示ONの時のみ中身を表示）
+      const referenceHtml = q.isRevealed
+        ? `<div class="p-3.5 bg-indigo-50/70 border border-indigo-200/80 rounded-xl text-sm sm:text-base font-medium text-slate-900 leading-relaxed select-all">
+             ${escapeHtml(q.target)}
+           </div>`
+        : `<div class="p-3 bg-slate-100/80 border border-dashed border-slate-300 rounded-xl text-xs text-slate-500 flex items-center justify-between">
+             <span class="flex items-center gap-2">
+               <i class="fa-solid fa-lock text-slate-400"></i>
+               <span>原文は隠されています（記憶を頼りに下の欄へ書き出してください）</span>
+             </span>
+             <span class="text-[11px] text-slate-400 hidden sm:inline">文字数目安: ${Array.from(q.target).length}文字</span>
+           </div>`;
+
+      // 判定結果（Diff表示）エリア
+      let diffSectionHtml = '';
+      if (hasResult) {
+        diffSectionHtml = `
+          <div class="mt-3 pt-3 border-t border-slate-100 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
+                <i class="fa-solid fa-magnifying-glass-chart text-indigo-500"></i>
+                <span>添削結果（赤い打ち消し線＝誤り・上に正解表示 / 赤強調＝抜け漏れ）</span>
+              </span>
+            </div>
+            <div class="p-4 bg-white border ${isPerfect ? 'border-emerald-200 bg-emerald-50/20' : 'border-red-200 bg-red-50/10'} rounded-xl text-base sm:text-lg diff-container shadow-inner">
+              ${renderDiffHtml(q.result)}
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <article id="card-${q.id}" class="bg-white rounded-2xl border ${borderClass} p-4 sm:p-5 shadow-sm transition-all">
+          <!-- カードヘッダー -->
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div class="flex items-center gap-2.5">
+              <span class="w-7 h-7 rounded-lg bg-slate-800 text-white text-xs font-bold flex items-center justify-center shrink-0">
+                ${q.number}
+              </span>
+              ${q.hint
+                ? `<span class="text-xs sm:text-sm font-bold text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">${escapeHtml(q.hint)}</span>`
+                : `<span class="text-xs sm:text-sm font-semibold text-slate-500">第 ${q.number} 文</span>`
+              }
+              ${statusBadge}
+            </div>
+
+            <!-- 音声読み上げ・原文表示切替ボタン -->
+            <div class="flex items-center gap-1.5">
+              <button type="button" onclick="speakSentence('${q.id}')"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-100 hover:bg-indigo-100 text-slate-700 hover:text-indigo-700 transition-colors flex items-center gap-1"
+                title="音声で読み上げる（ディクテーション練習）">
+                <i class="fa-solid fa-volume-high"></i>
+                <span class="hidden sm:inline">読み上げ</span>
+              </button>
+              <button type="button" onclick="toggleRevealSingle('${q.id}')"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-medium ${q.isRevealed ? 'bg-amber-100 text-amber-800 hover:bg-amber-200' : 'bg-slate-100 text-slate-700 hover:bg-slate-200'} transition-colors flex items-center gap-1">
+                <i class="fa-solid ${q.isRevealed ? 'fa-eye-slash' : 'fa-eye'}"></i>
+                <span>${q.isRevealed ? '原文を隠す' : '原文を見る'}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- 原文エリア（隠蔽/表示） -->
+          <div class="mb-3">
+            ${referenceHtml}
+          </div>
+
+          <!-- 書き取り入力エリア & 1文判定ボタン -->
+          <div class="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-end">
+            <div class="flex-1">
+              <label for="input-${q.id}" class="sr-only">第${q.number}文の書き取り入力</label>
+              <textarea id="input-${q.id}" rows="2"
+                oninput="handleInputChange('${q.id}', this.value)"
+                onkeydown="handleInputKeydown(event, '${q.id}')"
+                placeholder="ここに記憶した文章を入力してください（Ctrl+Enterで判定）..."
+                class="w-full px-3.5 py-2.5 text-sm sm:text-base bg-slate-50 focus:bg-white border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition-all resize-y">${escapeHtml(q.userInput)}</textarea>
+            </div>
+            <button type="button" onclick="gradeSingle('${q.id}')"
+              class="px-4 py-2.5 sm:h-[62px] bg-indigo-600 hover:bg-indigo-700 active:scale-[0.98] text-white text-xs sm:text-sm font-bold rounded-xl shadow-sm transition-all flex items-center justify-center gap-1.5 shrink-0">
+              <i class="fa-solid fa-check"></i>
+              <span>判定する</span>
+            </button>
+          </div>
+
+          <!-- 差分（Diff）ビジュアル結果 -->
+          ${diffSectionHtml}
+        </article>
+      `;
+    }
+
+    /**
+     * 個別カードのみ再描画（フォーカスやスクロール位置を極力維持）
+     */
+    function renderQuestionCard(id) {
+      const q = state.questions.find(item => item.id === id);
+      const cardEl = document.getElementById(`card-${id}`);
+      if (!q || !cardEl) return;
+
+      const temp = document.createElement('div');
+      temp.innerHTML = buildQuestionCardHtml(q).trim();
+      const newCard = temp.firstChild;
+      cardEl.replaceWith(newCard);
+    }
+
+    /**
+     * 問題リスト全体の再描画
+     */
+    function renderAll() {
+      const container = document.getElementById('questions-list');
+
+      // フィルター適用
+      const filtered = state.questions.filter(q => {
+        if (state.filter === 'mistakes') {
+          return q.result !== null && !q.result.isPerfect;
+        }
+        if (state.filter === 'unchecked') {
+          return q.result === null;
+        }
+        return true;
+      });
+
+      if (filtered.length === 0) {
+        container.innerHTML = `
+          <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center space-y-2">
+            <div class="w-12 h-12 rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mx-auto text-xl">
+              <i class="fa-solid fa-inbox"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-700">該当する問題がありません</p>
+            <p class="text-xs text-slate-500">フィルター条件を変更するか、設定パネルからデータを読み込んでください。</p>
+          </div>
+        `;
+      } else {
+        container.innerHTML = filtered.map(q => buildQuestionCardHtml(q)).join('');
+      }
+
+      updateStats();
+    }
+
+    /**
+     * 設定パネルの表示切替
+     */
+    function toggleSettingsPanel() {
+      const panel = document.getElementById('settings-panel');
+      panel.classList.toggle('hidden');
+    }
+
+    /**
+     * 手動入力モーダルの表示切替
+     */
+    function toggleManualInputModal() {
+      const modal = document.getElementById('manual-modal');
+      modal.classList.toggle('hidden');
+    }
+  </script>
+</body>
+</html>
